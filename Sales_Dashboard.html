@@ -294,7 +294,20 @@ tr:hover td{background:rgba(59,130,246,0.04);}
     <select id="tp-to" onchange="onTpRangeChange()"><option value="">— ถึงเดือน —</option></select>
     <span id="tp-range-clear" onclick="clearTpRange()" style="display:none;cursor:pointer;font-size:11px;color:var(--text3);padding:4px 8px;border:1px solid var(--border);border-radius:6px">✕ ล้างช่วง</span>
   </div>
-    <div class="card" id="pi-card" style="margin-bottom:16px;border:1px solid var(--accent3);background:linear-gradient(135deg,rgba(244,135,75,0.10) 0%,var(--bg2) 55%)">
+    <div class="card" id="cd-card" style="margin-bottom:16px">
+<div class="section-header" style="margin-bottom:10px">
+<div class="section-title">🍩 สัดส่วนหมวดหมู่</div>
+<div style="display:flex;gap:6px;align-items:center">
+<span id="cd-sub" style="font-size:11px;color:var(--text3)"></span>
+<button id="cd-m-sale" onclick="setCdMetric('sale')" class="pt-mbtn pt-mbtn-on">ยอดขาย</button><button id="cd-m-qty" onclick="setCdMetric('qty')" class="pt-mbtn">จำนวนชิ้น</button>
+</div>
+</div>
+<div class="cd-wrap">
+<div class="cd-canvas"><canvas id="cd-chart"></canvas></div>
+<div class="cd-legend" id="cd-legend"></div>
+</div>
+</div>
+<div class="card" id="pi-card" style="margin-bottom:16px;border:1px solid var(--accent3);background:linear-gradient(135deg,rgba(244,135,75,0.10) 0%,var(--bg2) 55%)">
       <div onclick="togglePi()" style="cursor:pointer;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <span id="pi-arrow" style="color:var(--accent3);font-size:13px">&#9656;</span>
         <div class="card-title" style="margin-bottom:0;color:var(--accent3)">&#128202; คำแนะนำการขาย - <span id="pi-title-mode">Top10 เดือนก่อน</span> ยังขายดีอยู่ไหม</div>
@@ -336,6 +349,16 @@ tr:hover td{background:rgba(59,130,246,0.04);}
     </div>
   <style>
     .pt-mbtn{background:var(--bg3);border:1px solid var(--border);color:var(--text3);padding:5px 10px;border-radius:6px;cursor:pointer;font-size:11px;font-family:inherit}
+/* การ์ดโดนัทสัดส่วนหมวดหมู่ (เพิ่ม 15/12/2026 ตามที่ user ขอ "ภาพกลม ๆ แบ่งเปอร์เซ็นต์") */
+.cd-wrap{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.cd-canvas{position:relative;width:230px;height:230px;flex:none}
+.cd-legend{flex:1;min-width:210px;display:flex;flex-direction:column;gap:5px}
+.cd-row{display:flex;align-items:center;gap:8px;font-size:12px}
+.cd-dot{width:10px;height:10px;border-radius:3px;flex:none}
+.cd-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2)}
+.cd-pct{font-weight:700;min-width:42px;text-align:right}
+.cd-val{min-width:92px;text-align:right;color:var(--text3);font-size:11px}
+@media(max-width:700px){.cd-canvas{width:190px;height:190px;margin:0 auto}.cd-val{display:none}}
     .pt-mbtn-on{border-color:var(--accent2);color:var(--accent2);background:rgba(6,182,212,0.12)}
   </style>
   <div class="card">
@@ -1346,6 +1369,81 @@ renderProdSlots();
 
 // ====== TOP PRODUCTS ======
 let tpChart=null,_allProducts=[],_topPage=10,_allCats=[],_catPage=10;
+// ====== โดนัทสัดส่วนหมวดหมู่ (เพิ่ม 15/12/2026) ======
+// อ่านจาก _allCats ที่ renderTopProducts() คำนวณไว้แล้ว -> ตามตัวกรองทุกตัวของหน้านี้อัตโนมัติ
+// รวมหมวดเล็กเป็น "อื่นๆ" เพื่อให้อ่านง่าย (โชว์ 6 หมวดแรก)
+let cdChart=null, cdMetric='sale';
+const CD_TOP=6;
+function setCdMetric(m){
+  cdMetric=m;
+  const a=document.getElementById('cd-m-sale'), b=document.getElementById('cd-m-qty');
+  if(a)a.className='pt-mbtn'+(m==='sale'?' pt-mbtn-on':'');
+  if(b)b.className='pt-mbtn'+(m==='qty'?' pt-mbtn-on':'');
+  renderCatDonut();
+}
+// ปลั๊กอินเขียน % ลงบนชิ้นโดนัท (เฉพาะชิ้นที่ >= 4% ไม่งั้นตัวเลขทับกัน)
+const cdLabelPlugin={
+  id:'cdLabels',
+  afterDatasetsDraw(chart){
+    const {ctx}=chart, meta=chart.getDatasetMeta(0);
+    const data=chart.data.datasets[0].data;
+    const total=data.reduce((s,v)=>s+v,0); if(!total)return;
+    ctx.save();
+    ctx.font='bold 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillStyle='#fff';
+    meta.data.forEach(function(arc,i){
+      const pct=data[i]/total*100; if(pct<4)return;
+      const p=arc.getCenterPoint();
+      ctx.fillText(Math.round(pct)+'%',p.x,p.y);
+    });
+    ctx.restore();
+  }
+};
+function renderCatDonut(){
+  const cv=document.getElementById('cd-chart'); if(!cv||!_allCats)return;
+  const key=cdMetric==='sale'?'sale':'qty';
+  const rows=_allCats.filter(c=>(c[key]||0)>0).sort((a,b)=>(b[key]||0)-(a[key]||0));
+  const sub=document.getElementById('cd-sub');
+  const legend=document.getElementById('cd-legend');
+  if(!rows.length){
+    if(cdChart){cdChart.destroy();cdChart=null;}
+    if(legend)legend.innerHTML='<div style="color:var(--text3);font-size:12px">ไม่มีข้อมูลในตัวกรองนี้</div>';
+    if(sub)sub.textContent='';
+    return;
+  }
+  const head=rows.slice(0,CD_TOP), rest=rows.slice(CD_TOP);
+  const parts=head.map(c=>({name:c.cat,val:c[key]||0,color:CAT_COLORS[c.cat]||'#94a3b8'}));
+  if(rest.length){
+    parts.push({name:'อื่นๆ ('+rest.length+' หมวด)',
+                val:rest.reduce((s,c)=>s+(c[key]||0),0),color:'#94a3b8'});
+  }
+  const total=parts.reduce((s,p)=>s+p.val,0);
+  if(sub)sub.textContent=(cdMetric==='sale'?'รวม '+fmtM(total):'รวม '+fmt(total)+' ชิ้น')+' · '+rows.length+' หมวด';
+  if(legend){
+    legend.innerHTML=parts.map(function(p){
+      const pct=total?(p.val/total*100):0;
+      return '<div class="cd-row"><span class="cd-dot" style="background:'+p.color+'"></span>'
+        +'<span class="cd-name" title="'+p.name+'">'+p.name+'</span>'
+        +'<span class="cd-val">'+(cdMetric==='sale'?fmtM(p.val):fmt(p.val)+' ชิ้น')+'</span>'
+        +'<span class="cd-pct" style="color:'+p.color+'">'+(pct>=10?pct.toFixed(0):pct.toFixed(1))+'%</span></div>';
+    }).join('');
+  }
+  if(cdChart)cdChart.destroy();
+  cdChart=new Chart(cv.getContext('2d'),{
+    type:'doughnut',
+    data:{labels:parts.map(p=>p.name),
+      datasets:[{data:parts.map(p=>p.val),backgroundColor:parts.map(p=>p.color),
+                 borderColor:CV('--bg2'),borderWidth:2}]},
+    options:{responsive:true,maintainAspectRatio:false,cutout:'58%',
+      plugins:{legend:{display:false},
+        tooltip:{callbacks:{label:function(c){
+          const t=c.dataset.data.reduce((s,v)=>s+v,0);
+          const pct=t?(c.raw/t*100).toFixed(1):0;
+          return ' '+c.label+': '+(cdMetric==='sale'?fmtM(c.raw):fmt(c.raw)+' ชิ้น')+' ('+pct+'%)';
+        }}}}},
+    plugins:[cdLabelPlugin]
+  });
+}
 let _expandedRows=new Set();
 
 function _nameHtml(idx,full,short){
@@ -1527,6 +1625,7 @@ function renderTopProducts(){
     if(d.s)catMap[c].skus.add(d.s);
   });
   _allCats=Object.values(catMap).sort((a,b)=>b.qty-a.qty);
+  try{renderCatDonut();}catch(e){console.warn('donut',e);}
   document.getElementById('cat-badge').textContent=_allCats.length+' หมวด';
   document.querySelector('#cat-table tbody').innerHTML=renderCatTableRows(_allCats,0,10);
   document.getElementById('cat-load-more').style.display=_allCats.length>10?'block':'none';
