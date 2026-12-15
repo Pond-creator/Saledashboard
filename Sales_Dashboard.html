@@ -351,14 +351,14 @@ tr:hover td{background:rgba(59,130,246,0.04);}
     .pt-mbtn{background:var(--bg3);border:1px solid var(--border);color:var(--text3);padding:5px 10px;border-radius:6px;cursor:pointer;font-size:11px;font-family:inherit}
 /* การ์ดโดนัทสัดส่วนหมวดหมู่ (เพิ่ม 15/12/2026 ตามที่ user ขอ "ภาพกลม ๆ แบ่งเปอร์เซ็นต์") */
 .cd-wrap{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
-.cd-canvas{position:relative;width:230px;height:230px;flex:none}
+.cd-canvas{position:relative;width:300px;height:300px;flex:none}
 .cd-legend{flex:1;min-width:210px;display:flex;flex-direction:column;gap:5px}
 .cd-row{display:flex;align-items:center;gap:8px;font-size:12px}
 .cd-dot{width:10px;height:10px;border-radius:3px;flex:none}
 .cd-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text2)}
 .cd-pct{font-weight:700;min-width:42px;text-align:right}
 .cd-val{min-width:92px;text-align:right;color:var(--text3);font-size:11px}
-@media(max-width:700px){.cd-canvas{width:190px;height:190px;margin:0 auto}.cd-val{display:none}}
+@media(max-width:700px){.cd-canvas{width:270px;height:270px;margin:0 auto}.cd-val{display:none}}
     .pt-mbtn-on{border-color:var(--accent2);color:var(--accent2);background:rgba(6,182,212,0.12)}
   </style>
   <div class="card">
@@ -1381,20 +1381,48 @@ function setCdMetric(m){
   if(b)b.className='pt-mbtn'+(m==='qty'?' pt-mbtn-on':'');
   renderCatDonut();
 }
-// ปลั๊กอินเขียน % ลงบนชิ้นโดนัท (เฉพาะชิ้นที่ >= 4% ไม่งั้นตัวเลขทับกัน)
+// ปลั๊กอินเขียน % ลงบนชิ้นโดนัท — 15/12/2026 แก้ให้ "ขึ้นครบทุกชิ้น"
+//   ปัญหาเดิม: ตั้งไว้ว่าชิ้น < 4% ไม่เขียน -> user เห็นบางชิ้นไม่มีตัวเลข
+//              + ปัดเป็นจำนวนเต็มทำให้ 8.8% กับ 8.7% กลายเป็น "9%" ทั้งคู่ ดูแล้วงง
+//   วิธีใหม่: ชิ้นใหญ่เขียนในวง · ชิ้นเล็กเขียนนอกวงพร้อมเส้นชี้ (ไม่มีทางทับกัน)
+//            และใช้ทศนิยม 1 ตำแหน่งเมื่อ < 10% ให้ตรงกับ legend
+//            + ชิ้นที่ช่องแคบใช้ฟอนต์เล็กลง (user บอก "ปรับให้เล็กลงก็ได้ อันไหนช่องแคบ")
+const CD_IN_MIN = 4;      // >= 4% เขียนในวง (เล็กกว่านี้ช่องแคบเกิน เขียนนอกวงแทน)
+function cdPct(p){ return (p >= 10 ? p.toFixed(0) : p.toFixed(1)) + '%'; }
 const cdLabelPlugin={
   id:'cdLabels',
   afterDatasetsDraw(chart){
-    const {ctx}=chart, meta=chart.getDatasetMeta(0);
+    const ctx=chart.ctx, meta=chart.getDatasetMeta(0);
     const data=chart.data.datasets[0].data;
+    const colors=chart.data.datasets[0].backgroundColor||[];
     const total=data.reduce((s,v)=>s+v,0); if(!total)return;
     ctx.save();
-    ctx.font='bold 12px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
-    ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillStyle='#fff';
     meta.data.forEach(function(arc,i){
-      const pct=data[i]/total*100; if(pct<4)return;
-      const p=arc.getCenterPoint();
-      ctx.fillText(Math.round(pct)+'%',p.x,p.y);
+      const pct=data[i]/total*100; if(pct<=0)return;
+      const a=(arc.startAngle+arc.endAngle)/2;
+      const txt=cdPct(pct);
+      if(pct>=CD_IN_MIN){
+        // ── เขียนในวง · ช่องแคบ = ฟอนต์เล็กลง ──
+        const r=(arc.innerRadius+arc.outerRadius)/2;
+        const fs = pct>=15 ? 12.5 : (pct>=8 ? 11 : 9.5);
+        ctx.font='bold '+fs+'px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+        ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillStyle='#fff';
+        ctx.fillText(txt, arc.x+Math.cos(a)*r, arc.y+Math.sin(a)*r);
+      }else{
+        // ── ชิ้นเล็ก: เขียนนอกวง + เส้นชี้ ──
+        const c=colors[i]||'#94a3b8';
+        const r1=arc.outerRadius+2, r2=arc.outerRadius+11;
+        const x1=arc.x+Math.cos(a)*r1, y1=arc.y+Math.sin(a)*r1;
+        const x2=arc.x+Math.cos(a)*r2, y2=arc.y+Math.sin(a)*r2;
+        const right=Math.cos(a)>=0;
+        const x3=x2+(right?9:-9);
+        ctx.strokeStyle=c; ctx.lineWidth=1.2; ctx.globalAlpha=.85;
+        ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.lineTo(x3,y2); ctx.stroke();
+        ctx.globalAlpha=1;
+        ctx.font='bold 10.5px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif';
+        ctx.textAlign=right?'left':'right'; ctx.textBaseline='middle'; ctx.fillStyle=c;
+        ctx.fillText(txt, x3+(right?3:-3), y2);
+      }
     });
     ctx.restore();
   }
@@ -1425,7 +1453,7 @@ function renderCatDonut(){
       return '<div class="cd-row"><span class="cd-dot" style="background:'+p.color+'"></span>'
         +'<span class="cd-name" title="'+p.name+'">'+p.name+'</span>'
         +'<span class="cd-val">'+(cdMetric==='sale'?fmtM(p.val):fmt(p.val)+' ชิ้น')+'</span>'
-        +'<span class="cd-pct" style="color:'+p.color+'">'+(pct>=10?pct.toFixed(0):pct.toFixed(1))+'%</span></div>';
+        +'<span class="cd-pct" style="color:'+p.color+'">'+cdPct(pct)+'</span></div>';
     }).join('');
   }
   if(cdChart)cdChart.destroy();
@@ -1434,7 +1462,7 @@ function renderCatDonut(){
     data:{labels:parts.map(p=>p.name),
       datasets:[{data:parts.map(p=>p.val),backgroundColor:parts.map(p=>p.color),
                  borderColor:CV('--bg2'),borderWidth:2}]},
-    options:{responsive:true,maintainAspectRatio:false,cutout:'58%',
+    options:{responsive:true,maintainAspectRatio:false,cutout:'58%',layout:{padding:50},
       plugins:{legend:{display:false},
         tooltip:{callbacks:{label:function(c){
           const t=c.dataset.data.reduce((s,v)=>s+v,0);
